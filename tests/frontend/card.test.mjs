@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 const cardUrl = new URL("../../custom_components/lefant/frontend/lefant-vacuum-card.js", import.meta.url);
 
 globalThis.HTMLElement = class {};
-globalThis.customElements = { get: () => undefined, define: () => {} };
+const elements = {};
+globalThis.customElements = { get: () => undefined, define: (name, cls) => { elements[name] = cls; } };
 globalThis.window = globalThis;
 globalThis.document = { querySelector: () => null };
 
@@ -77,7 +78,7 @@ test("room in progress estimated from the area cleaned, in the order sent", () =
   assert.equal(roomProgress([1], areas, NaN), null);
   for (const lang of ["en", "it"]) {
     for (const state of ["done", "current", "todo"]) assert.notEqual(translate(lang, `job_room.${state}`), undefined);
-    for (const key of ["job_estimate_hint", "estimated_room", "map_note_job"]) assert.notEqual(translate(lang, key), undefined);
+    for (const key of ["job_estimate_hint", "job_restarted_hint", "estimated_room", "map_note_job"]) assert.notEqual(translate(lang, key), undefined);
   }
 });
 
@@ -91,4 +92,21 @@ test("floor plan placed in meters from the dock", async () => {
   assert.equal(floorplanBox({ image: "/local/plan.svg", bounds: [1, 0, 0, 1] }, [0, 0]), null);
   assert.equal(floorplanBox({ image: "/local/plan.svg", bounds: [0, 0, "x", 1] }, [0, 0]), null);
   assert.equal(floorplanBox(plan, undefined), null);
+});
+
+test("no room in progress once the robot counted the area again", () => {
+  const card = {
+    _data: { rooms: [{ id: 1, name: "Kitchen", area: 15 }, { id: 2, name: "Hall", area: 8 }] },
+    _t: (key, vars) => translate("en", key, vars),
+    _state: () => ({ state: "20" }),
+  };
+  const info = (extra) => elements["lefant-vacuum-card"].prototype._jobInfo.call(card, {
+    attributes: { cleaning_job: { scope: "rooms", rooms: [1, 2], repeats: 1, started: null, mop_washes: 0, ...extra } },
+  });
+  assert.equal(info({}).where, "probably Hall");
+  assert.equal(info({}).hint, translate("en", "job_estimate_hint"));
+  const again = info({ area_restarted: true });
+  assert.equal(again.progress, null);
+  assert.equal(again.where, null);
+  assert.equal(again.hint, translate("en", "job_restarted_hint"));
 });

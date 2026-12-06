@@ -108,11 +108,14 @@ class LefantCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._edits_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{config_entry.entry_id}.map_edits")
         # running cleaning: scope ("house", "rooms" started from HA, "other" started elsewhere), rooms in the
         # order sent (the robot cleans them in that order) and passes,
-        # start time and mop washes so far; kept across restarts
+        # start time and mop washes so far, area_restarted once the robot counted the area again; kept across restarts
         self.job: dict[str, Any] | None = None
         # last cleaning closed and the robot's minutes then: it goes on if the robot resumes without a new count
         self._last_job: tuple[dict[str, Any], int | None] | None = None
         self._fresh_until = 0.0
+        # square metres counted in the running cleaning and whether they went up since it started
+        self._job_area: int | None = None
+        self._job_area_grew = False
         self._status_since = time.monotonic()
         self._job_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{config_entry.entry_id}.job")
         # every value seen of each DP, with first and last time and what the robot was doing: to decode
@@ -342,10 +345,29 @@ class LefantCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_cleaning(job, data)
             self._last_job = (job, data.get(protocol.DP_CLEAN_TIME))
             job = None
+        if job is not None and self._area_counted_again(data) and not job.get("area_restarted"):
+            job = {**job, "area_restarted": True}
         if job is self.job:
             return
         self.job = job
         self._job_store.async_delay_save(self._job_data, 5)
+
+    def _area_counted_again(self, data: dict[str, Any]) -> bool:
+        """True when the square metres of the running cleaning start again after they went up.
+
+        Resumed after it fell asleep on a pause, the robot begins the rooms again and counts from 0:
+        from there the area no longer tells which room it is in. The count that starts from the value
+        of the previous cleaning is the normal start of a new one.
+        """
+        area = data.get(protocol.DP_CLEAN_AREA)
+        last = self._job_area
+        if area is None or area == last:
+            return False
+        self._job_area = area
+        if last is None:
+            return False
+        grew, self._job_area_grew = self._job_area_grew, area > last
+        return grew and area < last
 
     def _open_job(self, previous: str | None, data: dict[str, Any], now: float) -> dict[str, Any]:
         requested, self._requested = self._requested, None
@@ -363,6 +385,7 @@ class LefantCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             job = {"scope": "house", "rooms": []}
         else:
             job = {"scope": "other", "rooms": []}
+        self._job_area, self._job_area_grew = None, False
         self._fresh_until = now + FRESH_JOB
         # a cleaning already running when HA connects has an unknown start
         return job | {"started": dt_util.utcnow().isoformat() if previous is not None else None, "mop_washes": 0}

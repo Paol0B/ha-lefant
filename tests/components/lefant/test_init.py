@@ -241,6 +241,32 @@ async def test_job_goes_on_after_a_pause(hass: HomeAssistant, entry: MockConfigE
     assert hass.states.get("sensor.lefant_m5_max_last_cleaning").attributes["rooms"] == ["Hall", "Kitchen"]
 
 
+async def test_area_counted_again(hass: HomeAssistant, entry: MockConfigEntry, fake_device: list[FakeDevice]) -> None:
+    """Resumed after it fell asleep on a pause the robot begins the rooms again and counts the area from 0."""
+    device = fake_device[0]
+    s, a, dock = protocol.DP_STATUS, protocol.DP_CLEAN_AREA, protocol.DP_ON_DOCK
+    # the area of the cleaning before is still there when the next one starts
+    _feed(device, {a: 20})
+    await hass.services.async_call(
+        "vacuum", "send_command",
+        {"entity_id": VACUUM, "command": "clean_rooms", "params": {"rooms": [2, 1]}},
+        blocking=True,
+    )
+    _feed(device, {s: "smart", dock: False}, {a: 0}, {a: 1}, {a: 29})
+    await hass.async_block_till_done()
+    assert "area_restarted" not in hass.states.get(VACUUM).attributes["cleaning_job"]
+
+    _feed(device, {s: "paused"}, {s: "sleep"}, {s: "smart"}, {a: 0}, {a: 1})
+    await hass.async_block_till_done()
+    job = hass.states.get(VACUUM).attributes["cleaning_job"]
+    assert (job["rooms"], job["area_restarted"]) == ([2, 1], True)
+
+    # the low battery sends it home and it goes on later: still the same cleaning
+    _feed(device, {s: "goto_charge"}, {s: "charging", dock: True}, {s: "smart", dock: False}, {a: 2})
+    await hass.async_block_till_done()
+    assert hass.states.get(VACUUM).attributes["cleaning_job"]["area_restarted"] is True
+
+
 @pytest.mark.parametrize("same_push", [True, False])
 async def test_new_count_is_a_new_cleaning(
     hass: HomeAssistant, entry: MockConfigEntry, fake_device: list[FakeDevice], same_push: bool

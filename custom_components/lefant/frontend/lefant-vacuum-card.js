@@ -157,6 +157,7 @@ export const STRINGS = {
     job_other: "Rooms chosen in the Lefant app or by a schedule",
     job_hint: "The robot does not report which room it is in right now.",
     job_estimate_hint: "Estimated from the m² cleaned: the robot does not report where it is.",
+    job_restarted_hint: "The robot started counting the m² again during this cleaning: the room in progress can no longer be estimated.",
     job_room: { done: "done", current: "in progress", todo: "to do" },
     estimated_room: "probably {room}",
     map_note: "Map saved from the last full cleaning. Tap the rooms to clean.",
@@ -427,6 +428,7 @@ export const STRINGS = {
     job_other: "Stanze scelte dall'app Lefant o da una programmazione",
     job_hint: "Il robot non comunica in quale stanza si trova in questo momento.",
     job_estimate_hint: "Stima dai m² puliti: il robot non dice dove si trova.",
+    job_restarted_hint: "Il robot ha ricominciato a contare i m² durante questa pulizia: la stanza in corso non si può più stimare.",
     job_room: { done: "fatta", current: "in corso", todo: "da fare" },
     estimated_room: "probabilmente {room}",
     map_note: "Mappa salvata dall'ultima pulizia completa. Tocca le stanze da pulire.",
@@ -1138,14 +1140,15 @@ class LefantVacuumCard extends HTMLElement {
     const scope = job.scope === "rooms" ? this._t("job_rooms", { rooms: job.rooms.map((id) => names[id] || this._t("room", { id })).join(", ") })
       : job.scope === "house" ? this._t("whole_house") : this._t("job_other");
     const areas = Object.fromEntries((this._data?.rooms || []).map((r) => [r.id, r.area]));
-    const progress = job.scope === "rooms"
+    // once the robot counted the area again it began the rooms again and the count no longer tells the room
+    const progress = job.scope === "rooms" && !job.area_restarted
       ? roomProgress(job.rooms, areas, Number(this._state("cleaning_area")?.state), job.repeats || 1)
         ?.map((p) => ({ ...p, name: names[p.id] || this._t("room", { id: p.id }) }))
       : null;
     const current = progress?.find((p) => p.state === "current");
     return { scope, started: job.started, washes: job.mop_washes, progress,
       where: current ? this._t("estimated_room", { room: current.name }) : null,
-      hint: this._t(progress ? "job_estimate_hint" : "job_hint") };
+      hint: this._t(progress ? "job_estimate_hint" : job.area_restarted ? "job_restarted_hint" : "job_hint") };
   }
 
   _docked() {
